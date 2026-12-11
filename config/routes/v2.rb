@@ -1,6 +1,9 @@
 namespace :api do
   namespace :v2 do
     post "/das_accounts" => "das_accounts#query", as: :das_accounts
+    get "quantum_stats" => "quantum_stats#show"
+    get "quantum_stats/history" => "quantum_stats#history"
+    get "quantum_stats/address/:address" => "quantum_stats#address"
     post "/bitcoin_transactions" => "bitcoin_transactions#query", as: :bitcoin_transactions
     resources :ckb_transactions, only: %i[index show] do
       member do
