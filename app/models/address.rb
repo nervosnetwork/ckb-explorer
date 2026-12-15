@@ -160,26 +160,60 @@ class Address < ApplicationRecord
     save!
   end
 
+  def live_cell_stats(force: false)
+    @live_cell_stats = nil if force
+    @live_cell_stats ||=
+      if force || Rails.env.test?
+        compute_live_cell_stats
+      else
+        Rails.cache.fetch(
+          ["address_live_cell_stats", id, updated_at.to_i],
+          expires_in: 10.seconds,
+          race_condition_ttl: 3.seconds,
+        ) { compute_live_cell_stats }
+      end
+  end
+
+  def compute_live_cell_stats
+    count, total, occupied = cell_outputs.live.pick(
+      Arel.sql("COUNT(*)"),
+      Arel.sql("COALESCE(SUM(capacity), 0)"),
+      Arel.sql("COALESCE(SUM(CASE WHEN type_hash IS NOT NULL OR data_hash IS NOT NULL THEN capacity ELSE 0 END), 0)"),
+    ) || [0, 0, 0]
+    {
+      live_cells_count: count.to_i,
+      balance: total.to_i,
+      balance_occupied: occupied.to_i,
+    }
+  end
+
   def current_balance
-    self.cell_outputs.live.sum(:capacity).to_i
+    live_cell_stats[:balance]
   end
 
   def current_ckb_transactions_count
-    AccountBook.where(address_id: self.id).count
+    return AccountBook.where(address_id: id).count if Rails.env.test?
+
+    Rails.cache.fetch(
+      ["address_tx_count", id, updated_at.to_i],
+      expires_in: 15.seconds,
+      race_condition_ttl: 3.seconds,
+    ) do
+      AccountBook.where(address_id: id).count
+    end
   end
 
   def current_live_cells_count
-    self.cell_outputs.live.count
+    live_cell_stats[:live_cells_count]
   end
 
   def current_balance_occupied
-    self.cell_outputs.live.occupied.sum(:capacity).to_i
+    live_cell_stats[:balance_occupied]
   end
 
   def cal_balance
-    total = cell_outputs.live.sum(:capacity).to_i
-    occupied = cell_outputs.live.occupied.sum(:capacity).to_i
-    [total, occupied]
+    stats = live_cell_stats(force: true)
+    [stats[:balance], stats[:balance_occupied]]
   end
 
   def cal_balance!

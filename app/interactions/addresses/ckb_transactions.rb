@@ -26,13 +26,14 @@ module Addresses
         address = Explore.run!(key:)
         raise AddressNotFoundError if address.is_a?(NullAddress)
 
-        address_id = address.map(&:id).first
+        ckb_address = address.first
+        address_id = ckb_address.id
         account_books = AccountBook.tx_committed.where(address_id:).
           order(account_books_ordering).
           select(:ckb_transaction_id).
           page(page).per(page_size)
 
-        total_count = Address.find(address_id).current_ckb_transactions_count
+        total_count = ckb_address.current_ckb_transactions_count
       end
 
       ckb_transaction_ids = account_books.map(&:ckb_transaction_id)
