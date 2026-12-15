@@ -1,10 +1,21 @@
-# This is a materialized view
-# The definition refers to db/migrate/20220705003300_create_average_block_time_by_hour_view.rb
+# This is a materialized view backed by the average_block_time_by_hour table.
 class RollingAvgBlockTime < ApplicationRecord
   self.table_name = "rolling_avg_block_time"
   default_scope { order(timestamp: :asc) }
+
   def self.refresh
-    connection.execute "refresh materialized view CONCURRENTLY rolling_avg_block_time "
+    populated = connection.select_value(<<~SQL.squish)
+      SELECT ispopulated
+      FROM pg_matviews
+      WHERE schemaname = current_schema()
+        AND matviewname = 'rolling_avg_block_time'
+    SQL
+
+    if populated
+      connection.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY rolling_avg_block_time")
+    else
+      connection.execute("REFRESH MATERIALIZED VIEW rolling_avg_block_time")
+    end
   end
 end
 

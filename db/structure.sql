@@ -190,15 +190,13 @@ COMMENT ON COLUMN public.blocks.ckb_node_version IS 'ckb node version, e.g. 0.10
 
 
 --
--- Name: average_block_time_by_hour; Type: MATERIALIZED VIEW; Schema: public; Owner: -
+-- Name: average_block_time_by_hour; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE MATERIALIZED VIEW public.average_block_time_by_hour AS
- SELECT ("timestamp" / 3600000) AS hour,
-    avg(block_time) AS avg_block_time_per_hour
-   FROM public.blocks
-  GROUP BY ("timestamp" / 3600000)
-  WITH NO DATA;
+CREATE TABLE public.average_block_time_by_hour (
+    hour bigint NOT NULL,
+    avg_block_time_per_hour numeric
+);
 
 
 --
@@ -5953,6 +5951,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20251013082609'),
 ('20251027053353'),
 ('20251027054232'),
-('20261107032519');
+('20261107032519'),
+('20261215134000');
 
 
