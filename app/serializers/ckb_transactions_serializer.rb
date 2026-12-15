@@ -53,7 +53,11 @@ class CkbTransactionsSerializer
 
   attribute :income do |object, params|
     if params && params[:previews] && params[:address_id].present?
-      object.account_books.find_by(address_id: params[:address_id]).income
+      if params.key?(:incomes_by_tx_id) && params[:incomes_by_tx_id]
+        params[:incomes_by_tx_id][object.id]
+      else
+        object.account_books.find_by(address_id: params[:address_id])&.income
+      end
     end
   end
 
