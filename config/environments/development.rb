@@ -23,9 +23,10 @@ Rails.application.configure do
   if Rails.root.join("tmp/caching-dev.txt").exist?
     config.cache_store =
       :redis_cache_store, {
-        url: ENV["REDIS_URL"],
+        url: ENV["CACHE_REDIS_URL"].presence || ENV["REDIS_URL"],
         driver: :hiredis,
         namespace: ENV["CACHE_NAMESPACE"],
+        expires_in: (ENV["CACHE_DEFAULT_TTL"].presence || 86_400).to_i.seconds,
       }
     config.public_file_server.headers = {
       "Cache-Control" => "public, max-age=#{2.days.to_i}",
