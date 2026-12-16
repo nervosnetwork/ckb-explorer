@@ -618,6 +618,45 @@ module Api
         assert_equal [{ "title" => "Token is required when you update udt info", "detail" => "", "code" => 1037, "status" => 400 }],
                      JSON.parse(response.body)
       end
+
+      test "raise icon_file size error when icon_file exceeds 128 KB" do
+        udt = create(:udt, published: true)
+
+        valid_put api_v1_udt_url(udt.type_hash), params: {
+          symbol: "GWK",
+          full_name: "GodwokenToken on testnet_v1",
+          decimal: "8",
+          description: "The sUDT_ERC20_Proxy of Godwoken Test Token.",
+          operator_website: "https://udt.coin",
+          icon_file: "a" * (Udt::MAX_ICON_FILE_BYTES + 1),
+          email: "contact@usdt.com",
+        }
+
+        assert_equal 400, response.status
+        assert_equal [{ "title" => "UDT info parameters invalid", "detail" => "Validation failed: Icon file is too large (maximum is 128 KB)", "code" => 1030, "status" => 400 }],
+                     JSON.parse(response.body)
+      end
+
+      test "should allow updating other fields when existing icon_file exceeds 128 KB" do
+        udt = create(:udt, email: "abc@sudt.com", published: true)
+        oversized_icon = "a" * (Udt::MAX_ICON_FILE_BYTES + 100)
+        udt.update_column(:icon_file, oversized_icon)
+        create(:udt_verification, udt:)
+
+        valid_put api_v1_udt_url(udt.type_hash), params: {
+          symbol: "GWK",
+          full_name: "GodwokenToken on testnet_v1",
+          decimal: "8",
+          description: "Updated description",
+          operator_website: "https://udt.coin",
+          icon_file: oversized_icon,
+          token: "123456",
+        }
+
+        assert_equal 200, response.status
+        assert_equal "ok", JSON.parse(response.body)
+        assert_equal "Updated description", udt.reload.description
+      end
     end
   end
 end
