@@ -10,9 +10,7 @@ class FlushInputsOutputsCacheWorker
       cell_inputs.each do |cell_input|
         cache_keys << cell_input.cache_keys
       end
-      $redis.pipelined do
-        Rails.cache.delete_multi(cache_keys)
-      end
+      Rails.cache.delete_multi(cache_keys)
     end
   end
 end

@@ -51,9 +51,7 @@ class CellInput < ApplicationRecord
   end
 
   def flush_cache
-    $redis.pipelined do
-      Rails.cache.delete_multi(cache_keys)
-    end
+    Rails.cache.delete_multi(cache_keys)
   end
 
   def match_cell_output
