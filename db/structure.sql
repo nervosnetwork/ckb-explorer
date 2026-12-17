@@ -1948,6 +1948,42 @@ ALTER SEQUENCE public.portfolios_id_seq OWNED BY public.portfolios.id;
 
 
 --
+--
+-- Name: quantum_statistics; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.quantum_statistics (
+    id bigint NOT NULL,
+    stat_date date NOT NULL,
+    sphincs_capacity numeric(30,0) DEFAULT 0 NOT NULL,
+    sphincs_dao_capacity numeric(30,0) DEFAULT 0 NOT NULL,
+    circulating_supply numeric(30,0) DEFAULT 0 NOT NULL,
+    sphincs_addresses_count bigint DEFAULT 0 NOT NULL,
+    sphincs_live_cells_count bigint DEFAULT 0 NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: quantum_statistics_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.quantum_statistics_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: quantum_statistics_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.quantum_statistics_id_seq OWNED BY public.quantum_statistics.id;
+
+
 -- Name: reject_reasons; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3019,6 +3055,13 @@ ALTER TABLE ONLY public.portfolios ALTER COLUMN id SET DEFAULT nextval('public.p
 
 
 --
+--
+-- Name: quantum_statistics id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.quantum_statistics ALTER COLUMN id SET DEFAULT nextval('public.quantum_statistics_id_seq'::regclass);
+
+
 -- Name: reject_reasons id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -3592,6 +3635,14 @@ ALTER TABLE ONLY public.portfolios
 
 
 --
+--
+-- Name: quantum_statistics quantum_statistics_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.quantum_statistics
+    ADD CONSTRAINT quantum_statistics_pkey PRIMARY KEY (id);
+
+
 -- Name: reject_reasons reject_reasons_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4826,6 +4877,13 @@ CREATE UNIQUE INDEX index_portfolios_on_user_id_and_address_id ON public.portfol
 
 
 --
+--
+-- Name: index_quantum_statistics_on_stat_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_quantum_statistics_on_stat_date ON public.quantum_statistics USING btree (stat_date);
+
+
 -- Name: index_reject_reasons_on_ckb_transaction_id; Type: INDEX; Schema: public; Owner: -
 --
 

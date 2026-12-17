@@ -1,0 +1,20 @@
+namespace :quantum_stats do
+  desc "Backfill daily quantum-resistant adoption snapshots (default: last 30 days)"
+  task :backfill, [ :days ] => :environment do |_task, args|
+    days = (args[:days] || 30).to_i
+    collector = QuantumStats::Collector.new
+
+    (1..days).each do |offset|
+      date = Date.current - offset
+      record = collector.snapshot_historical!(date, date.end_of_day.to_i * 1000)
+      puts format(
+        "%s  sphincs=%s CKB  ratio=%s  addresses=%d  cells=%d",
+        date,
+        (record.sphincs_capacity.to_d / 100_000_000).round(2),
+        record.circulation_ratio.round(8).to_s("F"),
+        record.sphincs_addresses_count,
+        record.sphincs_live_cells_count
+      )
+    end
+  end
+end
