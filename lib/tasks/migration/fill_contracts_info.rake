@@ -296,6 +296,7 @@ namespace :migration do
             code: "https://github.com/nervosnetwork/ckb-production-scripts/tree/deac6801a95596d74e2da8f2f1a6727309d36100",
             deprecated: true },
           { code_hash: "0x3419a1c09eb2567f6552ee7a8ecffd64155cffe0f1796e6e61ec088d740c1356", hash_type: "type", name: "Anyone-Can-Pay Lock",
+            dep_type: "dep_group",
             description: "anyone_can_pay allows a recipient to provide cell capacity in asset transfer.",
             tx_hashes: ["0xec26b0f85ed839ece5f11c4c4e837ec359f5adc4420410f6453b1f6b60fb96a6-0"],
             rfc: "https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0026-anyone-can-pay/0026-anyone-can-pay.md",
