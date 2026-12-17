@@ -19,10 +19,17 @@ module Addresses
           order(transactions_ordering).
           page(page).per(page_size)
 
+      incomes_by_tx_id =
+        if records.any?
+          AccountBook.where(address_id:, ckb_transaction_id: records.map(&:id)).
+            pluck(:ckb_transaction_id, :income).to_h
+        else
+          {}
+        end
       options = FastJsonapi::PaginationMetaGenerator.new(
         request:, records:, page:, page_size:,
       ).call
-      options.merge!(params: { previews: true, address_id: })
+      options.merge!(params: { previews: true, address_id:, incomes_by_tx_id: })
 
       result = CkbTransactionsSerializer.new(records, options)
       wrap_result(result, address)

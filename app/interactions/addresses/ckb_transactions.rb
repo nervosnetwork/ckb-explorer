@@ -29,10 +29,11 @@ module Addresses
         address_id = address.map(&:id).first
         account_books = AccountBook.tx_committed.where(address_id:).
           order(account_books_ordering).
-          select(:ckb_transaction_id).
+          select(:ckb_transaction_id, :income).
           page(page).per(page_size)
 
         total_count = Address.find(address_id).current_ckb_transactions_count
+        incomes_by_tx_id = account_books.each_with_object({}) { |ab, h| h[ab.ckb_transaction_id] = ab.income }
       end
 
       ckb_transaction_ids = account_books.map(&:ckb_transaction_id)
@@ -55,7 +56,7 @@ module Addresses
             
 
       options = paginate_options(records, total_count)
-      options.merge!(params: { previews: true, address_id: })
+      options.merge!(params: { previews: true, address_id:, incomes_by_tx_id: })
 
       result = CkbTransactionsSerializer.new(records, options)
       wrap_result(result, address)

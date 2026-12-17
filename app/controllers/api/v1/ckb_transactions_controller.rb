@@ -100,9 +100,18 @@ module Api
               page_size: @page_size,
               total_count: total_count,
             ).call
+            incomes_by_tx_id =
+              if @address.present?
+                AccountBook.where(
+                  address_id: @address.id,
+                  ckb_transaction_id: ckb_transactions.map(&:id),
+                ).pluck(:ckb_transaction_id, :income).to_h
+              end
             CkbTransactionsSerializer.new(ckb_transactions,
                                           options.merge(params: {
-                                                          previews: true, address_id: @address.id
+                                                          previews: true,
+                                                          address_id: @address&.id,
+                                                          incomes_by_tx_id:,
                                                         })).serialized_json
           end
         render json:
