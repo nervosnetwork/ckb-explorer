@@ -1,5 +1,6 @@
 class Udt < ApplicationRecord
   MAX_PAGINATES_PER = 100
+  MAX_ICON_FILE_BYTES = 128.kilobytes
 
   belongs_to :nrc_factory_cell, optional: true
   has_one :udt_verification
@@ -16,6 +17,7 @@ class Udt < ApplicationRecord
   validates :total_amount, numericality: { greater_than_or_equal_to: 0 }
   validates :email,
             format: { with: /\A(.+)@(.+)\z/, message: "Not a valid email" }, allow_nil: true
+  validate :icon_file_size_within_limit, if: :will_save_change_to_icon_file?
 
   scope :query_by_name_or_symbl, ->(search) {
                                    where("lower(full_name) LIKE ? or lower(symbol) LIKE ?", "%#{search}%", "%#{search}%")
@@ -67,6 +69,17 @@ class Udt < ApplicationRecord
 
     cell = SsriContract.find_by(code_hash: code_hash, hash_type: hash_type).contract.deployed_cell_output
     { tx_hash: cell.tx_hash, cell_index: cell.cell_index }
+  end
+
+  private
+
+  def icon_file_size_within_limit
+    raw = read_attribute(:icon_file)
+    return if raw.blank?
+
+    if raw.bytesize > MAX_ICON_FILE_BYTES
+      errors.add(:icon_file, "is too large (maximum is 128 KB)")
+    end
   end
 end
 
