@@ -75,4 +75,26 @@ class UdtTest < ActiveSupport::TestCase
 
     assert_equal expected_txs.pluck(:id), udt.ckb_transactions.recent.pluck(:id)
   end
+
+  test "should reject icon_file larger than 128 KB when changed" do
+    udt = build(:udt, icon_file: "a" * (Udt::MAX_ICON_FILE_BYTES + 1))
+
+    assert_not udt.valid?
+    assert_includes udt.errors[:icon_file], "is too large (maximum is 128 KB)"
+  end
+
+  test "should allow icon_file up to 128 KB" do
+    udt = build(:udt, icon_file: "a" * Udt::MAX_ICON_FILE_BYTES)
+
+    assert udt.valid?
+  end
+
+  test "should allow saving other fields when existing icon_file exceeds 128 KB" do
+    udt = create(:udt)
+    udt.update_column(:icon_file, "a" * (Udt::MAX_ICON_FILE_BYTES + 100))
+    udt.reload
+
+    assert udt.update(description: "updated description")
+    assert_equal "updated description", udt.reload.description
+  end
 end

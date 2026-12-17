@@ -73,24 +73,6 @@ module Api
         end
       end
 
-      class FiberPeerParamsInvalidError < Error
-        def initialize(detail)
-          super code: 2010, status: 404, title: "fiber peer params invalid", detail: , href: ""
-        end
-      end
-
-      class FiberPeerNotFoundError < Error
-        def initialize
-          super code: 2011, status: 404, title: "fiber peer not found", detail: "No peer found by given peer id", href: ""
-        end
-      end
-
-      class FiberChannelNotFoundError < Error
-        def initialize
-          super code: 2012, status: 404, title: "fiber channel not found", detail: "No channel found by given channel_id", href: ""
-        end
-      end
-
       class FiberGraphNodeNotFoundError < Error
         def initialize
           super code: 2013, status: 404, title: "fiber graph node not found", detail: "No graph node found by given node id", href: ""

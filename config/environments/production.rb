@@ -53,9 +53,10 @@ Rails.application.configure do
   # config.cache_store = :mem_cache_store
   config.cache_store =
     :redis_cache_store, {
-      url: ENV["REDIS_URL"],
+      url: ENV["CACHE_REDIS_URL"].presence || ENV["REDIS_URL"],
       driver: :hiredis,
       namespace: ENV["CACHE_NAMESPACE"],
+      expires_in: (ENV["CACHE_DEFAULT_TTL"].presence || 86_400).to_i.seconds,
     }
 
   # Use a real queuing backend for Active Job (and separate queues per environment).
@@ -71,7 +72,7 @@ Rails.application.configure do
   config.action_mailer.smtp_settings = {
     address: ENV["SMTP_ADDRESS"],
     port: ENV["SMTP_PORT"],
-    domain: "noreply@magickbase.com",
+    domain: "nervos.org",
     user_name: ENV["SMTP_USER"],
     password: ENV["SMTP_PASSWORD"],
     authentication: "plain",
@@ -110,3 +111,4 @@ Rails.application.configure do
     entitystore: client,
   }
 end
+
