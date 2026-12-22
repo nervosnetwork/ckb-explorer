@@ -1,0 +1,62 @@
+require "test_helper"
+
+module QuantumStats
+  class CollectorTest < ActiveSupport::TestCase
+    setup do
+      @date = Date.new(2026, 12, 20)
+      @cutoff_ms = @date.next_day.beginning_of_day.to_i * 1000
+      @collector = Collector.new
+      @block = create(:block, :with_block_hash)
+      @tx = create(:ckb_transaction, block: @block)
+      @spender = create(:ckb_transaction, block: @block)
+      @lock = create(:lock_script,
+                     code_hash: Collector::SPHINCS_CODE_HASH,
+                     hash_type: Collector::SPHINCS_HASH_TYPE,
+                     args: "0x#{SecureRandom.hex(32)}")
+    end
+
+    test "current totals count funded SPHINCS+ addresses and both DAO cell states" do
+      create_cell(@lock, capacity: 800, cell_type: "nervos_dao_deposit")
+      create_cell(@lock, capacity: 900, cell_type: "nervos_dao_withdrawing")
+      other = create(:lock_script, code_hash: "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29",
+                                  hash_type: "data1", args: "0x#{SecureRandom.hex(32)}")
+      create_cell(other, capacity: 1_000)
+      create(:lock_script, code_hash: Collector::SPHINCS_CODE_HASH,
+                           hash_type: Collector::SPHINCS_HASH_TYPE,
+                           args: "0x#{SecureRandom.hex(32)}")
+
+      assert_equal [1_700, 1_700, 2, 1], @collector.send(:totals)
+    end
+
+    test "historical snapshot includes a cell spent exactly at midnight and excludes one created then" do
+      create_cell(@lock, capacity: 800, cell_type: "nervos_dao_deposit",
+                         status: "dead", block_timestamp: @cutoff_ms - 1,
+                         consumed_block_timestamp: @cutoff_ms, consumed_by: @spender)
+      create_cell(@lock, capacity: 900, block_timestamp: @cutoff_ms)
+      create(:daily_statistic, created_at_unixtimestamp: @date.beginning_of_day.to_i,
+                               circulating_supply: 10_000)
+
+      snapshot = @collector.snapshot_historical!(@date)
+      assert_equal 800, snapshot.sphincs_capacity.to_i
+      assert_equal 800, snapshot.sphincs_dao_capacity.to_i
+      assert_equal 1, snapshot.sphincs_live_cells_count
+      assert_equal 1, snapshot.sphincs_addresses_count
+      assert_equal 10_000, snapshot.circulating_supply.to_i
+      assert_equal BigDecimal("0.08"), snapshot.circulation_ratio
+    end
+
+    test "snapshot uses historical data and refuses a missing daily supply" do
+      create_cell(@lock, capacity: 800, block_timestamp: @cutoff_ms - 1)
+      assert_raises(RuntimeError) { @collector.snapshot!(@date) }
+      assert_equal 0, QuantumStatistic.count
+    end
+
+    private
+
+    def create_cell(lock, **attrs)
+      create(:cell_output,
+             **{ block: @block, ckb_transaction: @tx, address: lock.address,
+                 lock_script: lock, block_timestamp: @cutoff_ms - 1 }.merge(attrs))
+    end
+  end
+end

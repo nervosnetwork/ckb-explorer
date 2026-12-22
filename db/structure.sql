@@ -5633,6 +5633,7 @@ ALTER TABLE ONLY public.udt_transactions
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261210120000'),
 ('20190327073533'),
 ('20190327073646'),
 ('20190327073737'),

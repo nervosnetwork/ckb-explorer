@@ -6,10 +6,11 @@ module QuantumStats
   # `addresses`. Historical days (used by the backfill task) instead reconstruct
   # "live at end of day" from `cell_outputs`.
   class Collector
-    # SPHINCS+ mainnet lock deployment (nervosnetwork/quantum-resistant-lock-script,
-    # see deployment/mainnet/info.json).
-    SPHINCS_CODE_HASH = "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29".freeze
-    SPHINCS_HASH_TYPE = "data1".freeze
+    # The user lock in quantum-resistant-lock-script's mainnet README. The
+    # data1 hash in deployment/mainnet/info.json belongs to the deployment
+    # cell's own lock and must not be counted as SPHINCS+ adoption.
+    SPHINCS_CODE_HASH = "0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf".freeze
+    SPHINCS_HASH_TYPE = "type".freeze
 
     CACHE_KEY = "quantum_stats/current".freeze
     CACHE_TTL = 10.minutes
@@ -18,14 +19,15 @@ module QuantumStats
       Rails.cache.fetch(CACHE_KEY, expires_in: CACHE_TTL) { compute }
     end
 
-    # Persist today's numbers; safe to run more than once per day.
+    # Persist yesterday's end-of-day state; safe to run more than once.
     def snapshot!(date = Date.yesterday)
-      save_snapshot!(date, compute)
+      snapshot_historical!(date)
     end
 
     # Rebuild one historical day from `cell_outputs`.
-    def snapshot_historical!(date, end_of_day_ms)
-      capacity, dao_capacity, live_cells, addresses = historical_totals(end_of_day_ms)
+    def snapshot_historical!(date)
+      cutoff_ms = date.next_day.beginning_of_day.to_i * 1000
+      capacity, dao_capacity, live_cells, addresses = historical_totals(cutoff_ms)
       save_snapshot!(
         date,
         sphincs_capacity: capacity,
@@ -37,18 +39,20 @@ module QuantumStats
     end
 
     def compute
-      capacity, dao_capacity, live_cells, addresses = totals
-      circulating = circulating_supply
+      ApplicationRecord.transaction(isolation: :repeatable_read) do
+        capacity, dao_capacity, live_cells, addresses = totals
+        circulating = circulating_supply
 
-      {
-        sphincs_capacity: capacity,
-        sphincs_dao_capacity: dao_capacity,
-        sphincs_live_cells_count: live_cells,
-        sphincs_addresses_count: addresses,
-        circulating_supply: circulating,
-        circulation_ratio: ratio(capacity, circulating),
-        updated_at: Time.current,
-      }
+        {
+          sphincs_capacity: capacity,
+          sphincs_dao_capacity: dao_capacity,
+          sphincs_live_cells_count: live_cells,
+          sphincs_addresses_count: addresses,
+          circulating_supply: circulating,
+          circulation_ratio: ratio(capacity, circulating),
+          updated_at: Time.current,
+        }
+      end
     end
 
     private
@@ -65,33 +69,34 @@ module QuantumStats
       record
     end
 
-    def code_hash_bin
-      @code_hash_bin ||= [SPHINCS_CODE_HASH.delete_prefix("0x")].pack("H*")
-    end
-
     def sphincs_lock_scripts
-      LockScript.where(code_hash: code_hash_bin, hash_type: SPHINCS_HASH_TYPE)
+      LockScript.where(code_hash: SPHINCS_CODE_HASH, hash_type: SPHINCS_HASH_TYPE).
+        where("length(args) = 66")
     end
 
     def totals
       row = Address.where(lock_script_id: sphincs_lock_scripts.select(:id)).pick(
         Arel.sql("COALESCE(SUM(balance), 0)"),
-        Arel.sql("COALESCE(SUM(dao_deposit), 0)"),
         Arel.sql("COALESCE(SUM(live_cells_count), 0)"),
-        Arel.sql("COUNT(*)"),
+        Arel.sql("COUNT(*) FILTER (WHERE balance > 0)"),
       )
-      to_ints(row)
+      capacity, live_cells, addresses = to_ints(row)
+      dao_capacity = CellOutput.live.
+        where(lock_script_id: sphincs_lock_scripts.select(:id)).
+        where(cell_type: %i[nervos_dao_deposit nervos_dao_withdrawing]).
+        sum(:capacity).to_i
+      [capacity, dao_capacity, live_cells, addresses]
     end
 
-    def historical_totals(end_of_day_ms)
+    def historical_totals(cutoff_ms)
       # `cell_outputs.lock_script_id` is indexed, and a cell counts when it existed
-      # at the end of the day and had not been spent yet.
+      # before the next local midnight and had not been spent by then.
       row = CellOutput.
-        joins("INNER JOIN lock_scripts ls ON ls.id = cell_outputs.lock_script_id").
-        where("ls.code_hash = ?", code_hash_bin).
-        where("cell_outputs.block_timestamp <= ?", end_of_day_ms).
-        where("cell_outputs.status = ? OR cell_outputs.consumed_block_timestamp > ?",
-              CellOutput.statuses[:live], end_of_day_ms).
+        where(lock_script_id: sphincs_lock_scripts.select(:id)).
+        where(status: %i[live dead]).
+        where("cell_outputs.block_timestamp < ?", cutoff_ms).
+        where("cell_outputs.status = ? OR cell_outputs.consumed_block_timestamp >= ?",
+              CellOutput.statuses[:live], cutoff_ms).
         pick(
           Arel.sql("COALESCE(SUM(cell_outputs.capacity), 0)"),
           Arel.sql("COALESCE(SUM(CASE WHEN cell_outputs.cell_type IN (#{CellOutput.cell_types[:nervos_dao_deposit]}, #{CellOutput.cell_types[:nervos_dao_withdrawing]}) THEN cell_outputs.capacity ELSE 0 END), 0)"),
@@ -108,20 +113,21 @@ module QuantumStats
     end
 
     def circulating_supply
-      DailyStatistic.order(created_at_unixtimestamp: :desc).limit(1).pick(:circulating_supply).to_d.to_i
+      tip_number = Block.recent.pick(:number)
+      MarketData.new(indicator: "circulating_supply", tip_block_number: tip_number, unit: "shannon").call.to_i
     end
 
     def historical_circulating_supply(date)
-      DailyStatistic.
-        where("created_at_unixtimestamp <= ?", date.end_of_day.to_i).
-        order(:created_at_unixtimestamp).
-        last&.circulating_supply.to_d.to_i
+      stat = DailyStatistic.find_by(created_at_unixtimestamp: date.beginning_of_day.to_i)
+      raise "daily statistic missing for #{date}" unless stat&.circulating_supply
+
+      stat.circulating_supply.to_i
     end
 
     def ratio(capacity, circulating)
       return BigDecimal(0) if circulating.to_d.zero?
 
-      (capacity.to_d / circulating.to_d).round(8)
+      (capacity.to_d / circulating.to_d).round(12)
     end
   end
 end

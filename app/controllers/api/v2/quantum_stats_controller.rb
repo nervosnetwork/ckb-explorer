@@ -7,6 +7,7 @@ module Api
     # * GET /api/v2/quantum_stats/address/:addr   which lock an address uses
     class QuantumStatsController < BaseController
       RANGES = { "30d" => 30, "90d" => 90 }.freeze
+      before_action :mainnet_only
 
       def show
         render json: serialize_current(QuantumStats::Collector.new.current)
@@ -21,26 +22,34 @@ module Api
       end
 
       def address
-        parsed = CkbUtils.parse_address(params[:address])
+        parsed = begin
+          raise ArgumentError unless params[:address].start_with?("ckb1")
+          CkbUtils.parse_address(params[:address])
+        rescue StandardError
+          return render json: { error: "invalid address" }, status: :unprocessable_entity
+        end
         lock = parsed.script
-        record = Address.find_by(address_hash: lock.compute_hash)
+        record = Address.find_by(lock_hash: lock.compute_hash)
 
         render json: {
-          address: parsed.address,
+          address: params[:address],
           code_hash: lock.code_hash,
           hash_type: lock.hash_type,
           args: lock.args,
           quantum_resistant: QuantumStats::Collector::SPHINCS_CODE_HASH.casecmp?(lock.code_hash) &&
-            lock.hash_type == QuantumStats::Collector::SPHINCS_HASH_TYPE,
-          balance: record&.balance.to_s,
+            lock.hash_type == QuantumStats::Collector::SPHINCS_HASH_TYPE &&
+            lock.args.match?(/\A0x[0-9a-f]{64}\z/i),
+          balance: record&.balance.to_i.to_s,
           live_cells_count: record&.live_cells_count.to_i,
-          dao_deposit: record&.dao_deposit.to_s,
+          dao_deposit: record&.dao_deposit.to_i.to_s,
         }
-      rescue StandardError
-        render json: { error: "invalid address" }, status: :unprocessable_entity
       end
 
       private
+
+      def mainnet_only
+        head :not_found unless ENV["CKB_NET_MODE"] == "mainnet"
+      end
 
       def serialize_current(stats)
         {
@@ -57,11 +66,11 @@ module Api
       def serialize_history(row)
         {
           stat_date: row.stat_date,
-          sphincs_capacity: row.sphincs_capacity.to_s,
-          sphincs_dao_capacity: row.sphincs_dao_capacity.to_s,
+          sphincs_capacity: row.sphincs_capacity.to_i.to_s,
+          sphincs_dao_capacity: row.sphincs_dao_capacity.to_i.to_s,
           sphincs_addresses_count: row.sphincs_addresses_count,
           sphincs_live_cells_count: row.sphincs_live_cells_count,
-          circulating_supply: row.circulating_supply.to_s,
+          circulating_supply: row.circulating_supply.to_i.to_s,
           circulation_ratio: row.circulation_ratio.to_s("F"),
         }
       end

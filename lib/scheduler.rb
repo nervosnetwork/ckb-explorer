@@ -36,7 +36,7 @@ s.cron "0 8 * * *" do
   call_worker GenerateRgbppAssetsStatisticWorker
 end
 
-s.cron "20 0 * * *" do
+s.cron "0 9 * * *" do
   call_worker QuantumStats::SnapshotWorker
 end
 
