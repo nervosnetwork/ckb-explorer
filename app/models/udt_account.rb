@@ -15,9 +15,11 @@ class UdtAccount < ApplicationRecord
   scope :published, -> { where(published: true) }
 
   def udt_icon_file
-    Rails.cache.realize([self.class.name, "udt_icon_file", id],
+    return if udt_id.nil?
+
+    Rails.cache.realize(["Udt", "icon_file", udt_id],
                         race_condition_ttl: 3.seconds, expires_in: 1.day) do
-      udt.icon_file
+      udt&.icon_file
     end
   end
 end

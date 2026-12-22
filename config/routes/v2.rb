@@ -104,8 +104,6 @@ namespace :api do
     end
     resources :rgb_live_cells, only: :index
     namespace :fiber do
-      resources :peers, param: :peer_id, only: %i[index show create]
-      resources :channels, param: :channel_id, only: :show
       resources :graph_nodes, param: :node_id, only: %i[index show] do
         get :addresses, on: :collection
         get :graph_channels, on: :member
