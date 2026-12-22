@@ -59,6 +59,7 @@ module Api
           sphincs_addresses_count: stats[:sphincs_addresses_count],
           circulating_supply: stats[:circulating_supply].to_s,
           circulation_ratio: stats[:circulation_ratio].to_s("F"),
+          block_number: stats[:block_number],
           updated_at: stats[:updated_at].iso8601,
         }
       end

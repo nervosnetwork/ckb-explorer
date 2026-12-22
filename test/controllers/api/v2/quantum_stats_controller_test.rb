@@ -31,6 +31,22 @@ module Api
         assert_equal 1, body["live_cells_count"]
       end
 
+      test "current statistics identify the indexed block" do
+        QuantumStats::Collector.any_instance.stubs(:current).returns(
+          block_number: 21_325_154, updated_at: Time.current,
+          sphincs_capacity: 26_839_312_508_520_131, sphincs_dao_capacity: 25_078_990_813_560_330,
+          sphincs_live_cells_count: 145, sphincs_addresses_count: 50,
+          circulating_supply: 5_013_155_920_204_546_564, circulation_ratio: BigDecimal("0.005353775732"),
+        )
+
+        get "/api/v2/quantum_stats"
+
+        assert_response :success
+        assert_equal 21_325_154, response.parsed_body["block_number"]
+        assert_equal "26839312508520131", response.parsed_body["sphincs_capacity"]
+        assert_equal 145, response.parsed_body["sphincs_live_cells_count"]
+      end
+
       test "statistics are available only on mainnet" do
         ENV["CKB_NET_MODE"] = "testnet"
 

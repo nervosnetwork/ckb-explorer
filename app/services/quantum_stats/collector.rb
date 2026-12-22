@@ -12,7 +12,7 @@ module QuantumStats
     SPHINCS_CODE_HASH = "0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf".freeze
     SPHINCS_HASH_TYPE = "type".freeze
 
-    CACHE_KEY = "quantum_stats/current".freeze
+    CACHE_KEY = "quantum_stats/current/v2".freeze
     CACHE_TTL = 10.minutes
 
     def current
@@ -41,7 +41,8 @@ module QuantumStats
     def compute
       ApplicationRecord.transaction(isolation: :repeatable_read) do
         capacity, dao_capacity, live_cells, addresses = totals
-        circulating = circulating_supply
+        block_number = Block.recent.pick(:number)
+        circulating = circulating_supply(block_number)
 
         {
           sphincs_capacity: capacity,
@@ -50,6 +51,7 @@ module QuantumStats
           sphincs_addresses_count: addresses,
           circulating_supply: circulating,
           circulation_ratio: ratio(capacity, circulating),
+          block_number: block_number,
           updated_at: Time.current,
         }
       end
@@ -112,8 +114,7 @@ module QuantumStats
       row.map(&:to_i)
     end
 
-    def circulating_supply
-      tip_number = Block.recent.pick(:number)
+    def circulating_supply(tip_number)
       MarketData.new(indicator: "circulating_supply", tip_block_number: tip_number, unit: "shannon").call.to_i
     end
 
