@@ -37,7 +37,7 @@ s.cron "0 8 * * *" do
 end
 
 s.cron "0 9 * * *" do
-  call_worker QuantumStats::SnapshotWorker
+  QuantumStats::SnapshotWorker.schedule
 end
 
 s.every "10m", overlap: false do

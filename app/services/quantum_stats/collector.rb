@@ -1,10 +1,5 @@
 module QuantumStats
   # Reads the current on-chain picture for the quantum-resistant lock script.
-  #
-  # The explorer keeps one row per address with its aggregated balance, live cell
-  # count and DAO deposit, so the current numbers are cheap aggregates over
-  # `addresses`. Historical days (used by the backfill task) instead reconstruct
-  # "live at end of day" from `cell_outputs`.
   class Collector
     # User locks from https://github.com/nervosnetwork/quantum-resistant-lock-script#deployment
     # The locks on the deployment cells themselves are not user locks.
@@ -20,6 +15,8 @@ module QuantumStats
     }.freeze
     CACHE_TTL = 10.minutes
 
+    class MissingSupply < RuntimeError; end
+
     def self.deployment
       DEPLOYMENTS.fetch(ENV.fetch("CKB_NET_MODE"))
     end
@@ -32,8 +29,8 @@ module QuantumStats
     end
 
     def current
-      cache_key = "quantum_stats/current/v2/#{ENV.fetch('CKB_NET_MODE')}"
-      Rails.cache.fetch(cache_key, expires_in: CACHE_TTL) { compute }
+      cache_key = "quantum_stats/current/v3/#{ENV.fetch('CKB_NET_MODE')}"
+      Rails.cache.fetch(cache_key, expires_in: CACHE_TTL, race_condition_ttl: 10.seconds, skip_nil: true) { compute }
     end
 
     # Persist yesterday's end-of-day state; safe to run more than once.
@@ -43,6 +40,7 @@ module QuantumStats
 
     # Rebuild one historical day from `cell_outputs`.
     def snapshot_historical!(date)
+      circulating = historical_circulating_supply(date)
       cutoff_ms = date.next_day.beginning_of_day.to_i * 1000
       capacity, dao_capacity, live_cells, addresses = historical_totals(cutoff_ms)
       save_snapshot!(
@@ -51,14 +49,16 @@ module QuantumStats
         sphincs_dao_capacity: dao_capacity,
         sphincs_live_cells_count: live_cells,
         sphincs_addresses_count: addresses,
-        circulating_supply: historical_circulating_supply(date),
+        circulating_supply: circulating,
       )
     end
 
     def compute
       ApplicationRecord.transaction(isolation: :repeatable_read) do
-        capacity, dao_capacity, live_cells, addresses = totals
         block_number = Block.recent.pick(:number)
+        next if block_number.nil?
+
+        capacity, dao_capacity, live_cells, addresses = totals(CellOutput.live)
         circulating = circulating_supply(block_number)
 
         {
@@ -67,7 +67,7 @@ module QuantumStats
           sphincs_live_cells_count: live_cells,
           sphincs_addresses_count: addresses,
           circulating_supply: circulating,
-          circulation_ratio: ratio(capacity, circulating),
+          circulation_ratio: QuantumStatistic.ratio(capacity, circulating),
           block_number: block_number,
           updated_at: Time.current,
         }
@@ -77,57 +77,29 @@ module QuantumStats
     private
 
     def save_snapshot!(date, numbers)
-      record = QuantumStatistic.find_or_initialize_by(stat_date: date)
-      record.update!(
-        sphincs_capacity: numbers[:sphincs_capacity],
-        sphincs_dao_capacity: numbers[:sphincs_dao_capacity],
-        circulating_supply: numbers[:circulating_supply],
-        sphincs_addresses_count: numbers[:sphincs_addresses_count],
-        sphincs_live_cells_count: numbers[:sphincs_live_cells_count],
-      )
-      record
-    end
-
-    def sphincs_lock_scripts
-      LockScript.where(self.class.deployment).where("length(args) = 66")
-    end
-
-    def totals
-      row = Address.where(lock_script_id: sphincs_lock_scripts.select(:id)).pick(
-        Arel.sql("COALESCE(SUM(balance), 0)"),
-        Arel.sql("COALESCE(SUM(live_cells_count), 0)"),
-        Arel.sql("COUNT(*) FILTER (WHERE balance > 0)"),
-      )
-      capacity, live_cells, addresses = to_ints(row)
-      dao_capacity = CellOutput.live.
-        where(lock_script_id: sphincs_lock_scripts.select(:id)).
-        where(cell_type: %i[nervos_dao_deposit nervos_dao_withdrawing]).
-        sum(:capacity).to_i
-      [capacity, dao_capacity, live_cells, addresses]
+      # Backfill, daily jobs and reorgs may refresh the same day concurrently.
+      QuantumStatistic.upsert(numbers.merge(stat_date: date), unique_by: :stat_date)
+      QuantumStatistic.find_by!(stat_date: date)
     end
 
     def historical_totals(cutoff_ms)
-      # `cell_outputs.lock_script_id` is indexed, and a cell counts when it existed
-      # before the next local midnight and had not been spent by then.
-      row = CellOutput.
-        where(lock_script_id: sphincs_lock_scripts.select(:id)).
-        where(status: %i[live dead]).
-        where("cell_outputs.block_timestamp < ?", cutoff_ms).
-        where("cell_outputs.status = ? OR cell_outputs.consumed_block_timestamp >= ?",
-              CellOutput.statuses[:live], cutoff_ms).
-        pick(
-          Arel.sql("COALESCE(SUM(cell_outputs.capacity), 0)"),
-          Arel.sql("COALESCE(SUM(CASE WHEN cell_outputs.cell_type IN (#{CellOutput.cell_types[:nervos_dao_deposit]}, #{CellOutput.cell_types[:nervos_dao_withdrawing]}) THEN cell_outputs.capacity ELSE 0 END), 0)"),
-          Arel.sql("COUNT(*)"),
-          Arel.sql("COUNT(DISTINCT cell_outputs.address_id)"),
-        )
-      to_ints(row)
+      cells = CellOutput.where(status: %i[live dead]).
+        where("block_timestamp < ?", cutoff_ms).
+        where("status = ? OR consumed_block_timestamp >= ?", CellOutput.statuses[:live], cutoff_ms)
+      totals(cells)
     end
 
-    def to_ints(row)
-      return [ 0, 0, 0, 0 ] if row.blank?
-
-      row.map(&:to_i)
+    # The periodic address summaries can lag block import. Count all four
+    # metrics from the same set of cells, including both DAO phases.
+    def totals(cells)
+      scripts = LockScript.where(self.class.deployment).where("length(args) = 66")
+      dao_types = CellOutput.cell_types.values_at(:nervos_dao_deposit, :nervos_dao_withdrawing)
+      cells.where(lock_script_id: scripts.select(:id)).pick(
+        Arel.sql("SUM(capacity)"),
+        Arel.sql("SUM(capacity) FILTER (WHERE cell_type IN (#{dao_types.join(', ')}))"),
+        Arel.sql("COUNT(*)"),
+        Arel.sql("COUNT(DISTINCT address_id) FILTER (WHERE capacity > 0)"),
+      ).map(&:to_i)
     end
 
     def circulating_supply(tip_number)
@@ -136,15 +108,9 @@ module QuantumStats
 
     def historical_circulating_supply(date)
       stat = DailyStatistic.find_by(created_at_unixtimestamp: date.beginning_of_day.to_i)
-      raise "daily statistic missing for #{date}" unless stat&.circulating_supply
+      raise MissingSupply, "daily statistic missing for #{date}" unless stat&.circulating_supply
 
       stat.circulating_supply.to_i
-    end
-
-    def ratio(capacity, circulating)
-      return BigDecimal(0) if circulating.to_d.zero?
-
-      (capacity.to_d / circulating.to_d).round(12)
     end
   end
 end
