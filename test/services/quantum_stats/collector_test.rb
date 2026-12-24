@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 module QuantumStats
   class CollectorTest < ActiveSupport::TestCase
@@ -25,7 +26,24 @@ module QuantumStats
                            hash_type: Collector::SPHINCS_HASH_TYPE,
                            args: "0x#{SecureRandom.hex(32)}")
 
-      assert_equal [1_700, 1_700, 2, 1], @collector.send(:totals)
+      MarketData.expects(:new).with(indicator: "circulating_supply", tip_block_number: @block.number,
+                                    unit: "shannon").returns(stub(call: 10_000))
+
+      # DatabaseCleaner already opened a transaction, so we cannot set isolation again.
+      transaction = lambda do |isolation:, &read|
+        assert_equal :repeatable_read, isolation
+        read.call
+      end
+      ApplicationRecord.stub(:transaction, transaction) do
+        stats = @collector.current
+        assert_equal 1_700, stats[:sphincs_capacity]
+        assert_equal 1_700, stats[:sphincs_dao_capacity]
+        assert_equal 2, stats[:sphincs_live_cells_count]
+        assert_equal 1, stats[:sphincs_addresses_count]
+        assert_equal @block.number, stats[:block_number]
+        assert_equal BigDecimal("0.17"), stats[:circulation_ratio]
+        assert_equal stats, @collector.current
+      end
     end
 
     test "historical snapshot includes a cell spent exactly at midnight and excludes one created then" do

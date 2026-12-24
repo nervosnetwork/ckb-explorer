@@ -47,6 +47,43 @@ module Api
         assert_equal 145, response.parsed_body["sphincs_live_cells_count"]
       end
 
+      test "history includes the cutoff day and orders snapshots by date" do
+        travel_to Time.zone.local(2026, 12, 24, 12) do
+          [1, 31, 91, 30, 90].each do |days|
+            QuantumStatistic.create!(stat_date: Date.current - days, sphincs_capacity: 25, circulating_supply: 100)
+          end
+
+          { "30d" => [30, 1], "90d" => [90, 31, 30, 1], "all" => [91, 90, 31, 30, 1] }.each do |range, days|
+            get "/api/v2/quantum_stats/history", params: { range: range }
+
+            assert_response :success
+            assert_equal days.map { |n| (Date.current - n).iso8601 }, response.parsed_body.pluck("stat_date")
+            assert_equal "0.25", response.parsed_body.first["circulation_ratio"]
+            assert_equal "25", response.parsed_body.first["sphincs_capacity"]
+          end
+        end
+      end
+
+      test "address lookup rejects a malformed mainnet address" do
+        get "/api/v2/quantum_stats/address/ckb1invalid"
+
+        assert_response :unprocessable_entity
+        assert_equal "invalid address", response.parsed_body["error"]
+      end
+
+      test "a matching code hash with short args does not qualify as SPHINCS+" do
+        script = CKB::Types::Script.new(code_hash: QuantumStats::Collector::SPHINCS_CODE_HASH,
+                                       hash_type: QuantumStats::Collector::SPHINCS_HASH_TYPE,
+                                       args: "0x#{SecureRandom.hex(20)}")
+
+        get "/api/v2/quantum_stats/address/#{CkbUtils.generate_address(script)}"
+
+        assert_response :success
+        assert_equal false, response.parsed_body["quantum_resistant"]
+        assert_equal "0", response.parsed_body["balance"]
+        assert_equal 0, response.parsed_body["live_cells_count"]
+      end
+
       test "statistics are available only on mainnet" do
         ENV["CKB_NET_MODE"] = "testnet"
 
