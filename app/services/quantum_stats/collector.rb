@@ -6,17 +6,34 @@ module QuantumStats
   # `addresses`. Historical days (used by the backfill task) instead reconstruct
   # "live at end of day" from `cell_outputs`.
   class Collector
-    # The user lock in quantum-resistant-lock-script's mainnet README. The
-    # data1 hash in deployment/mainnet/info.json belongs to the deployment
-    # cell's own lock and must not be counted as SPHINCS+ adoption.
-    SPHINCS_CODE_HASH = "0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf".freeze
-    SPHINCS_HASH_TYPE = "type".freeze
-
-    CACHE_KEY = "quantum_stats/current/v2".freeze
+    # User locks from https://github.com/nervosnetwork/quantum-resistant-lock-script#deployment
+    # The locks on the deployment cells themselves are not user locks.
+    DEPLOYMENTS = {
+      "mainnet" => {
+        code_hash: "0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf",
+        hash_type: "type",
+      }.freeze,
+      "testnet" => {
+        code_hash: "0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf",
+        hash_type: "data2",
+      }.freeze,
+    }.freeze
     CACHE_TTL = 10.minutes
 
+    def self.deployment
+      DEPLOYMENTS.fetch(ENV.fetch("CKB_NET_MODE"))
+    end
+
+    def self.sphincs_lock?(lock)
+      script = deployment
+      script[:code_hash].casecmp?(lock.code_hash) &&
+        lock.hash_type == script[:hash_type] &&
+        lock.args.match?(/\A0x[0-9a-f]{64}\z/i)
+    end
+
     def current
-      Rails.cache.fetch(CACHE_KEY, expires_in: CACHE_TTL) { compute }
+      cache_key = "quantum_stats/current/v2/#{ENV.fetch('CKB_NET_MODE')}"
+      Rails.cache.fetch(cache_key, expires_in: CACHE_TTL) { compute }
     end
 
     # Persist yesterday's end-of-day state; safe to run more than once.
@@ -72,8 +89,7 @@ module QuantumStats
     end
 
     def sphincs_lock_scripts
-      LockScript.where(code_hash: SPHINCS_CODE_HASH, hash_type: SPHINCS_HASH_TYPE).
-        where("length(args) = 66")
+      LockScript.where(self.class.deployment).where("length(args) = 66")
     end
 
     def totals

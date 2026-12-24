@@ -1,13 +1,12 @@
 module Api
   module V2
-    # Adoption of the quantum-resistant (SPHINCS+) lock script on mainnet.
+    # Adoption of the quantum-resistant (SPHINCS+) lock script on the indexed network.
     #
     # * GET /api/v2/quantum_stats                 current numbers
     # * GET /api/v2/quantum_stats/history?range=  daily snapshots (30d / 90d / all)
     # * GET /api/v2/quantum_stats/address/:addr   which lock an address uses
     class QuantumStatsController < BaseController
       RANGES = { "30d" => 30, "90d" => 90 }.freeze
-      before_action :mainnet_only
 
       def show
         render json: serialize_current(QuantumStats::Collector.new.current)
@@ -22,13 +21,14 @@ module Api
       end
 
       def address
-        parsed = begin
-          raise ArgumentError unless params[:address].start_with?("ckb1")
-          CkbUtils.parse_address(params[:address])
+        lock = begin
+          parsed = CkbUtils.parse_address(params[:address])
+          raise ArgumentError unless parsed.mode == ENV["CKB_NET_MODE"]
+
+          parsed.script
         rescue StandardError
           return render json: { error: "invalid address" }, status: :unprocessable_entity
         end
-        lock = parsed.script
         record = Address.find_by(lock_hash: lock.compute_hash)
 
         render json: {
@@ -36,9 +36,7 @@ module Api
           code_hash: lock.code_hash,
           hash_type: lock.hash_type,
           args: lock.args,
-          quantum_resistant: QuantumStats::Collector::SPHINCS_CODE_HASH.casecmp?(lock.code_hash) &&
-            lock.hash_type == QuantumStats::Collector::SPHINCS_HASH_TYPE &&
-            lock.args.match?(/\A0x[0-9a-f]{64}\z/i),
+          quantum_resistant: QuantumStats::Collector.sphincs_lock?(lock),
           balance: record&.balance.to_i.to_s,
           live_cells_count: record&.live_cells_count.to_i,
           dao_deposit: record&.dao_deposit.to_i.to_s,
@@ -46,10 +44,6 @@ module Api
       end
 
       private
-
-      def mainnet_only
-        head :not_found unless ENV["CKB_NET_MODE"] == "mainnet"
-      end
 
       def serialize_current(stats)
         {

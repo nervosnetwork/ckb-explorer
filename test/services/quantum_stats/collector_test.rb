@@ -4,6 +4,8 @@ require "minitest/mock"
 module QuantumStats
   class CollectorTest < ActiveSupport::TestCase
     setup do
+      @previous_net_mode = ENV["CKB_NET_MODE"]
+      ENV["CKB_NET_MODE"] = "mainnet"
       @date = Date.new(2026, 12, 20)
       @cutoff_ms = @date.next_day.beginning_of_day.to_i * 1000
       @collector = Collector.new
@@ -11,9 +13,12 @@ module QuantumStats
       @tx = create(:ckb_transaction, block: @block)
       @spender = create(:ckb_transaction, block: @block)
       @lock = create(:lock_script,
-                     code_hash: Collector::SPHINCS_CODE_HASH,
-                     hash_type: Collector::SPHINCS_HASH_TYPE,
+                     **Collector.deployment,
                      args: "0x#{SecureRandom.hex(32)}")
+    end
+
+    teardown do
+      ENV["CKB_NET_MODE"] = @previous_net_mode
     end
 
     test "current totals count funded SPHINCS+ addresses and both DAO cell states" do
@@ -22,9 +27,7 @@ module QuantumStats
       other = create(:lock_script, code_hash: "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29",
                                   hash_type: "data1", args: "0x#{SecureRandom.hex(32)}")
       create_cell(other, capacity: 1_000)
-      create(:lock_script, code_hash: Collector::SPHINCS_CODE_HASH,
-                           hash_type: Collector::SPHINCS_HASH_TYPE,
-                           args: "0x#{SecureRandom.hex(32)}")
+      create(:lock_script, **Collector.deployment, args: "0x#{SecureRandom.hex(32)}")
 
       MarketData.expects(:new).with(indicator: "circulating_supply", tip_block_number: @block.number,
                                     unit: "shannon").returns(stub(call: 10_000))
@@ -44,6 +47,33 @@ module QuantumStats
         assert_equal BigDecimal("0.17"), stats[:circulation_ratio]
         assert_equal stats, @collector.current
       end
+    end
+
+    test "current and historical statistics select only the network's deployment" do
+      create_cell(@lock, capacity: 800)
+      ENV["CKB_NET_MODE"] = "testnet"
+      code_hash = "0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf"
+      test_lock = create(:lock_script, code_hash: code_hash, hash_type: "data2", args: "0x#{SecureRandom.hex(32)}")
+      other = create(:lock_script, code_hash: code_hash, hash_type: "type", args: "0x#{SecureRandom.hex(32)}")
+      create_cell(test_lock, capacity: 600, cell_type: "nervos_dao_deposit")
+      create_cell(other, capacity: 100)
+      create(:daily_statistic, created_at_unixtimestamp: @date.beginning_of_day.to_i, circulating_supply: 10_000)
+
+      MarketData.any_instance.stubs(:call).returns(10_000)
+      ApplicationRecord.stub(:transaction, ->(**, &read) { read.call }) do
+        ENV["CKB_NET_MODE"] = "mainnet"
+        assert_equal 800, Collector.new.current[:sphincs_capacity]
+        ENV["CKB_NET_MODE"] = "testnet"
+        stats = Collector.new.current
+        assert_equal 600, stats[:sphincs_capacity]
+        assert_equal 1, stats[:sphincs_addresses_count]
+        assert_equal 1, stats[:sphincs_live_cells_count]
+      end
+
+      snapshot = Collector.new.snapshot!(@date)
+      assert_equal 600, snapshot.sphincs_capacity
+      assert_equal 600, snapshot.sphincs_dao_capacity
+      assert_equal BigDecimal("0.06"), snapshot.circulation_ratio
     end
 
     test "historical snapshot includes a cell spent exactly at midnight and excludes one created then" do

@@ -14,8 +14,7 @@ module Api
 
       test "address lookup returns a nonzero balance for a funded SPHINCS+ lock" do
         lock = create(:lock_script,
-                      code_hash: QuantumStats::Collector::SPHINCS_CODE_HASH,
-                      hash_type: QuantumStats::Collector::SPHINCS_HASH_TYPE,
+                      **QuantumStats::Collector.deployment,
                       args: "0x#{SecureRandom.hex(32)}")
         encoded = CkbUtils.generate_address(CKB::Types::Script.new(**lock.to_node))
         address = lock.address
@@ -72,8 +71,7 @@ module Api
       end
 
       test "a matching code hash with short args does not qualify as SPHINCS+" do
-        script = CKB::Types::Script.new(code_hash: QuantumStats::Collector::SPHINCS_CODE_HASH,
-                                       hash_type: QuantumStats::Collector::SPHINCS_HASH_TYPE,
+        script = CKB::Types::Script.new(**QuantumStats::Collector.deployment,
                                        args: "0x#{SecureRandom.hex(20)}")
 
         get "/api/v2/quantum_stats/address/#{CkbUtils.generate_address(script)}"
@@ -84,12 +82,49 @@ module Api
         assert_equal 0, response.parsed_body["live_cells_count"]
       end
 
-      test "statistics are available only on mainnet" do
+      test "testnet serves current statistics and history" do
         ENV["CKB_NET_MODE"] = "testnet"
+        QuantumStats::Collector.any_instance.stubs(:current).returns(
+          block_number: 123, updated_at: Time.current, circulation_ratio: BigDecimal("0.25"),
+          sphincs_capacity: 25, circulating_supply: 100,
+        )
+        QuantumStatistic.create!(stat_date: Date.yesterday, sphincs_capacity: 25, circulating_supply: 100)
 
         get "/api/v2/quantum_stats"
+        assert_response :success
+        assert_equal "25", response.parsed_body["sphincs_capacity"]
 
-        assert_response :not_found
+        get "/api/v2/quantum_stats/history"
+        assert_response :success
+        assert_equal [Date.yesterday.iso8601], response.parsed_body.pluck("stat_date")
+      end
+
+      test "testnet identifies funded data2 locks and rejects addresses from another network" do
+        ENV["CKB_NET_MODE"] = "testnet"
+        lock = create(:lock_script,
+                      code_hash: "0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf",
+                      hash_type: "data2", args: "0x#{SecureRandom.hex(32)}")
+        lock.address.update!(balance: 500, live_cells_count: 1)
+        script = CKB::Types::Script.new(**lock.to_node)
+        encoded = CkbUtils.generate_address(script)
+
+        get "/api/v2/quantum_stats/address/#{encoded}"
+        assert_response :success
+        assert_equal true, response.parsed_body["quantum_resistant"]
+        assert_equal "500", response.parsed_body["balance"]
+
+        ENV["CKB_NET_MODE"] = "mainnet"
+        get "/api/v2/quantum_stats/address/#{encoded}"
+        assert_response :unprocessable_entity
+
+        mainnet_address = CkbUtils.generate_address(script)
+        get "/api/v2/quantum_stats/address/#{mainnet_address}"
+        assert_response :success
+        assert_equal false, response.parsed_body["quantum_resistant"]
+
+        ENV["CKB_NET_MODE"] = "testnet"
+        get "/api/v2/quantum_stats/address/#{mainnet_address}"
+        assert_response :unprocessable_entity
       end
     end
   end

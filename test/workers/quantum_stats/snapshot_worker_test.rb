@@ -37,9 +37,9 @@ module QuantumStats
       capture_io { load Rails.root.join("lib/scheduler.rb"), true }
     end
 
-    test "testnet skips the snapshot" do
+    test "testnet snapshots the previous day" do
       ENV["CKB_NET_MODE"] = "testnet"
-      Collector.expects(:new).never
+      Collector.any_instance.expects(:snapshot!).with(Date.yesterday)
 
       @worker.perform
     end
