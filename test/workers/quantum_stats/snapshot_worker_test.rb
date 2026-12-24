@@ -1,4 +1,5 @@
 require "test_helper"
+require "rufus-scheduler"
 
 module QuantumStats
   class SnapshotWorkerTest < ActiveSupport::TestCase
@@ -25,6 +26,15 @@ module QuantumStats
         @worker.perform(date.iso8601)
         assert_equal [date], QuantumStatistic.pluck(:stat_date)
       end
+    end
+
+    test "the scheduler enqueues the snapshot daily at 09:00" do
+      scheduler = stub(cron: nil, every: nil, interval: nil, join: nil)
+      Rufus::Scheduler.stubs(:singleton).returns(scheduler)
+      scheduler.expects(:cron).with("0 9 * * *").yields
+      SnapshotWorker.expects(:perform_async).once
+
+      capture_io { load Rails.root.join("lib/scheduler.rb"), true }
     end
 
     test "testnet skips the snapshot" do
