@@ -36,6 +36,10 @@ s.cron "0 8 * * *" do
   call_worker GenerateRgbppAssetsStatisticWorker
 end
 
+s.cron "0 9 * * *" do
+  QuantumStats::SnapshotWorker.schedule
+end
+
 s.every "10m", overlap: false do
   call_worker Charts::BlockStatistic
 end

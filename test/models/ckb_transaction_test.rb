@@ -167,37 +167,29 @@ class CkbTransactionTest < ActiveSupport::TestCase
   end
 
   test "#display_inputs should return dao display input when cell type is nervos_dao_withdrawing" do
-    prepare_node_data
-    DaoCompensationCalculator.any_instance.stubs(:call).returns(100800000000)
-    ckb_transaction = create(:ckb_transaction, :with_multiple_inputs_and_outputs,
-                             header_deps: [DEFAULT_NODE_BLOCK_HASH, "0xf85f8fe0d85a73a93e0a289ef14b4fb94228e47098a8da38986d6229c5606ea2"])
-    nervos_dao_withdrawing_cell = ckb_transaction.cell_inputs.first.previous_cell_output
-    nervos_dao_withdrawing_cell_generated_tx = nervos_dao_withdrawing_cell.ckb_transaction
-    ended_block = Block.select(:number,
-                               :timestamp).find(nervos_dao_withdrawing_cell_generated_tx.block_id)
-    nervos_dao_withdrawing_cell.update(cell_type: "nervos_dao_withdrawing")
+    # The withdrawal cell identifies the deposit block by height. Keep that height unique.
+    started_block = create(:block, :with_block_hash, number: 10)
+    ended_block = create(:block, :with_block_hash, number: 12)
+    unlock_block = create(:block, :with_block_hash, number: 14)
+    deposit_tx = create(:ckb_transaction, block: started_block)
+    withdrawal_tx = create(:ckb_transaction, block: ended_block)
+    ckb_transaction = create(:ckb_transaction, block: unlock_block,
+                                               header_deps: [started_block.block_hash, ended_block.block_hash])
 
-    deposit_cell = create(:cell_output, ckb_transaction: nervos_dao_withdrawing_cell.ckb_transaction,
-                                        cell_index: nervos_dao_withdrawing_cell.ckb_transaction.cell_outputs.count,
-                                        tx_hash: "0x398315db9c7ba144cca74d2e9122ac9b3a3da1641b2975ae321d91ec34f1c0e2",
-                                        block: nervos_dao_withdrawing_cell.ckb_transaction.block,
-                                        consumed_by: nervos_dao_withdrawing_cell.ckb_transaction,
-                                        status: "dead",
-                                        cell_type: "nervos_dao_deposit",
-                                        capacity: (10**8) * 1000,
-                                        data: CKB::Utils.bin_to_hex("\x00" * 8))
-    nervos_dao_deposit_cell = nervos_dao_withdrawing_cell_generated_tx.inputs.nervos_dao_deposit.first
-    create(:cell_input, block: nervos_dao_withdrawing_cell_generated_tx.block,
-                        ckb_transaction: nervos_dao_withdrawing_cell_generated_tx,
-                        previous_cell_output_id: nervos_dao_deposit_cell.id)
-    started_block = Block.select(:number,
-                                 :timestamp).find(nervos_dao_deposit_cell.block_id)
+    deposit_cell = create(:cell_output, block: started_block, ckb_transaction: deposit_tx,
+                                        tx_hash: deposit_tx.tx_hash, cell_index: 0,
+                                        consumed_by: withdrawal_tx, status: "dead",
+                                        cell_type: "nervos_dao_deposit", data: "0x0000000000000000")
+    create(:cell_input, block: ended_block, ckb_transaction: withdrawal_tx, previous_cell_output: deposit_cell)
+    nervos_dao_withdrawing_cell = create(
+      :cell_output, block: ended_block, ckb_transaction: withdrawal_tx,
+      tx_hash: withdrawal_tx.tx_hash, cell_index: 0, consumed_by: ckb_transaction, status: "dead",
+      cell_type: "nervos_dao_withdrawing", data: CKB::Utils.bin_to_hex([started_block.number].pack("Q<")),
+    )
+    create(:cell_input, block: unlock_block, ckb_transaction:, previous_cell_output: nervos_dao_withdrawing_cell)
 
-    nervos_dao_withdrawing_cell.data = CKB::Utils.bin_to_hex([started_block.number].pack('Q<'))
-
-    interest = DaoCompensationCalculator.new(deposit_cell,
-                                             nervos_dao_withdrawing_cell.block.dao).call
-    # binding.pry
+    interest = 100_800_000_000
+    DaoCompensationCalculator.any_instance.stubs(:call).returns(interest)
     expected_display_input = CkbUtils.hash_value_to_s(
       id: nervos_dao_withdrawing_cell.id,
       from_cellbase: false,

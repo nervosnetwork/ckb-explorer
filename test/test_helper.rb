@@ -464,6 +464,13 @@ module ActiveSupport
     include ::RequestHelpers
     parallelize(workers: ENV["PARALLEL_WORKERS"].to_i)
 
+    # Rails runs tests in forked processes. Save each worker's counts before
+    # it exits so SimpleCov can merge them when the parent writes the report.
+    parallelize_teardown do |worker|
+      SimpleCov.command_name "Rails worker #{worker}"
+      SimpleCov.result
+    end
+
     # Add more helper methods to be used by all tests here...
     def before_setup
       DatabaseCleaner.start
